@@ -1,9 +1,28 @@
+/*
+ * FAQItem.css — Styles for a single FAQ accordion item.
+ *
+ * Accordion expand/collapse is achieved via max-height + opacity
+ * transitions on .faq-item__content. When the parent .faq-item gains
+ * the .faq-item--open modifier the content area expands and becomes
+ * opaque.
+ *
+ * Chevron rotation: .faq-item__icon rotates 90° when open, giving a
+ * visual indicator of the expanded state.
+ *
+ * Dark mode overrides use [data-theme="dark"] selectors to recolor the
+ * open-state accents.
+ *
+ * Responsive: at ≤640px the trigger and answer text/padding shrink.
+ */
+
+/* ── Base item card ── */
 .faq-item {
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: 12px;
   overflow: hidden;
   transition: border-color 0.3s, box-shadow 0.3s;
+  scroll-margin-top: 80px;
 }
 
 .faq-item:hover {
@@ -11,13 +30,13 @@
   box-shadow: var(--shadow-sm);
 }
 
+/* Open state: stronger border and a subtle shadow */
 .faq-item--open {
   border-color: var(--border-hover);
   box-shadow: 0 4px 20px rgba(30, 64, 175, 0.08);
 }
 
-/* ---- Trigger ---- */
-
+/* ── Trigger button ── */
 .faq-item__trigger {
   width: 100%;
   display: flex;
@@ -41,10 +60,12 @@
   background: var(--bg-card-hover);
 }
 
+/* Open trigger text colour (blue accent) */
 .faq-item--open .faq-item__trigger {
   color: #1e40af;
 }
 
+/* ── Question number badge ── */
 .faq-item__number {
   flex-shrink: 0;
   width: 26px;
@@ -60,16 +81,19 @@
   transition: background 0.25s, color 0.25s, transform 0.25s;
 }
 
+/* Open badge: blue gradient background, slightly scaled */
 .faq-item--open .faq-item__number {
   background: linear-gradient(135deg, #dbeafe, #bfdbfe);
   color: #1e40af;
   transform: scale(1.05);
 }
 
+/* ── Question text ── */
 .faq-item__question {
   flex: 1;
 }
 
+/* ── View count ── */
 .faq-item__views {
   flex-shrink: 0;
   font-size: 0.75rem;
@@ -78,6 +102,7 @@
   white-space: nowrap;
 }
 
+/* ── Chevron icon container ── */
 .faq-item__icon {
   flex-shrink: 0;
   width: 26px;
@@ -90,11 +115,14 @@
   transition: background 0.25s, transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
+/* Open state: blue background, chevron rotated 90° (the SVG path draws a
+   right-pointing chevron; rotating 90° makes it point down) */
 .faq-item--open .faq-item__icon {
   background: #dbeafe;
   transform: rotate(90deg) scale(1.05);
 }
 
+/* ── Chevron SVG ── */
 .faq-item__chevron {
   width: 14px;
   height: 14px;
@@ -106,21 +134,22 @@
   color: #1e40af;
 }
 
-/* ---- Answer area ---- */
-
-.faq-item__content {
+/* ── Collapsible answer area ── */
+.faq-item__answer {
   max-height: 0;
   overflow: hidden;
   transition: max-height 0.4s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.35s ease;
   opacity: 0;
 }
 
-.faq-item--open .faq-item__content {
+/* Open: set a large enough max-height so the answer text fits; opacity 1 */
+.faq-item--open .faq-item__answer {
   max-height: 600px;
   opacity: 1;
 }
 
-.faq-item__answer {
+/* ── Answer inner content ── */
+.faq-item__answer-inner {
   list-style: none;
   margin: 0;
   padding: 0 18px 16px 18px;
@@ -129,13 +158,14 @@
   font-size: 0.9rem;
 }
 
-.faq-item__answer li {
+.faq-item__answer-inner p {
   position: relative;
   padding-left: 16px;
   margin-bottom: 6px;
 }
 
-.faq-item__answer li::before {
+/* Bullet dot before each sentence */
+.faq-item__answer-inner p::before {
   content: '';
   position: absolute;
   left: 0;
@@ -147,45 +177,54 @@
   flex-shrink: 0;
 }
 
-.faq-item__answer li:last-child {
+.faq-item__answer-inner p:last-child {
   margin-bottom: 0;
 }
 
+/* ── Responsive (≤640px) ── */
 @media (max-width: 640px) {
   .faq-item__trigger {
     padding: 12px 14px;
     font-size: 0.85rem;
   }
-  .faq-item__answer {
+  .faq-item__answer-inner {
     padding: 0 14px 14px 14px;
     font-size: 0.85rem;
   }
-  .faq-item__answer li {
+  .faq-item__answer-inner p {
     padding-left: 14px;
   }
 }
 
+/* ── Dark mode overrides ── */
+
+/* Open card shadow colour */
 [data-theme="dark"] .faq-item--open {
   box-shadow: 0 4px 20px rgba(99, 102, 241, 0.15);
 }
 
+/* Open trigger text */
 [data-theme="dark"] .faq-item--open .faq-item__trigger {
   color: #818cf8;
 }
 
+/* Open number badge — darker indigo gradient */
 [data-theme="dark"] .faq-item--open .faq-item__number {
   background: linear-gradient(135deg, #312e81, #3730a3);
   color: #c7d2fe;
 }
 
+/* Open chevron icon container */
 [data-theme="dark"] .faq-item--open .faq-item__icon {
   background: #312e81;
 }
 
+/* Open chevron colour */
 [data-theme="dark"] .faq-item--open .faq-item__chevron {
   color: #818cf8;
 }
 
-[data-theme="dark"] .faq-item__answer li::before {
+/* Bullet colour */
+[data-theme="dark"] .faq-item__answer-inner p::before {
   background: #6366f1;
 }

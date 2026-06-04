@@ -1,42 +1,72 @@
-import React, { useState, useEffect, useCallback } from 'react';
+/*
+ * OAQPage.js — Community Q&A Page
+ *
+ * Changes: Prevent repeated view increments within the current page session by
+ * tracking viewed question ids in a ref-backed Set (viewedOaqsRef). toggleExpand
+ * checks that Set and only POSTs to /api/oaq/:id/view the first time a question
+ * is opened during the session.
+ */
+
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import AutocorrectInput from '../components/AutocorrectInput';
 import './OAQPage.css';
 
 function OAQPage() {
   const { user, authFetch } = useAuth();
   const navigate = useNavigate();
-  const [oaqs, setOaqs] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [faqCategories, setFaqCategories] = useState([]);
-  const [newQuestion, setNewQuestion] = useState('');
-  const [newDescription, setNewDescription] = useState('');
-  const [newCategory, setNewCategory] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState('');
-  const [duplicates, setDuplicates] = useState([]);
-  const [aiReason, setAiReason] = useState('');
-  const [sort, setSort] = useState('trending');
-  const [expandedId, setExpandedId] = useState(null);
-  const [newAnswer, setNewAnswer] = useState('');
+
+  // ----- Core state -----
+  const [oaqs, setOaqs] = useState([]);            // All fetched OAQs from the API
+  const [loading, setLoading] = useState(true);      // Loading spinner state
+  const [faqCategories, setFaqCategories] = useState([]); // Categories pulled from FAQ data
+
+  // ----- New question form state -----
+  const [newQuestion, setNewQuestion] = useState('');       // Question text
+  const [newDescription, setNewDescription] = useState(''); // Optional details
+  const [newCategory, setNewCategory] = useState('');       // Selected category
+  const [submitting, setSubmitting] = useState(false);       // Form submission in progress
+  const [error, setError] = useState('');                    // General error message
+  const [duplicates, setDuplicates] = useState([]);          // Duplicate questions detected by AI
+  const [aiReason, setAiReason] = useState('');              // AI explanation for duplicates
+
+  // ----- Filter tab -----
+  const [tab, setTab] = useState('all');                   // Current filter: all | unanswered | approved | promoted
+  const [expandedId, setExpandedId] = useState(null);       // ID of the currently expanded question
+  const [newAnswer, setNewAnswer] = useState('');           // Text for the answer being written
+
+  // ----- Related questions (now removed from UI) -----
   const [related, setRelated] = useState(null);
+
+  // ----- Form visibility & reporting -----
   const [showForm, setShowForm] = useState(false);
   const [reportTarget, setReportTarget] = useState(null);
   const [reportReason, setReportReason] = useState('');
   const [reportSubmitting, setReportSubmitting] = useState(false);
   const [notification, setNotification] = useState('');
 
+  // ----- View tracking with ref to prevent repeated increments -----
+  const viewedOaqsRef = useRef(new Set());
+
+  useEffect(() => {
+    viewedOaqsRef.current = new Set();
+  }, [user?._id]);
+
+  // ----- Fetch all OAQs -----
   const fetchOaqs = useCallback(() => {
     setLoading(true);
-    fetch(`/api/oaq?sort=${sort}`)
+    let url = `/api/oaq`;
+    if (tab === 'unanswered') url += '?status=open&hasAnswers=false';
+    else if (tab !== 'all') url += `?status=${tab}`;
+    fetch(url)
       .then(res => res.json())
       .then(data => { setOaqs(data); setLoading(false); })
       .catch(() => setLoading(false));
-  }, [sort]);
+  }, [tab]);
 
   useEffect(() => { fetchOaqs(); }, [fetchOaqs]);
 
+  // ----- Fetch FAQ categories (used in the category <select>) -----
   useEffect(() => {
     fetch('/api/faqs')
       .then(res => res.json())
@@ -47,6 +77,7 @@ function OAQPage() {
       .catch(() => {});
   }, []);
 
+  // ----- POST a new question (with duplicate detection) -----
   const handleSubmit = async e => {
     e.preventDefault();
     if (!user) return navigate('/login');
@@ -76,6 +107,7 @@ function OAQPage() {
     finally { setSubmitting(false); }
   };
 
+  // ----- Fetch related questions (REMOVED from UI) -----
   const fetchRelated = async (question) => {
     const res = await fetch(`/api/ai/related?q=${encodeURIComponent(question)}`);
     if (res.ok) {
@@ -84,6 +116,7 @@ function OAQPage() {
     }
   };
 
+  // ----- Voting on a question (upvote / downvote) -----
   const handleVote = async (id, value) => {
     if (!user) return navigate('/login');
     const res = await authFetch(`/api/oaq/${id}/vote`, {
@@ -97,20 +130,34 @@ function OAQPage() {
     }
   };
 
+  // ----- Expand / collapse answers for a question -----
+  // When opening: POST to increment view count (only if not viewed by this viewer), fetch related questions.
+  // When closing: clear related questions.
   const toggleExpand = id => {
     const isOpening = expandedId !== id;
     setExpandedId(prev => prev === id ? null : id);
     setNewAnswer('');
     if (isOpening) {
-      fetch(`/api/oaq/${id}/view`, { method: 'POST' }).catch(() => {});
-      setOaqs(prev => prev.map(o => o._id === id ? { ...o, views: (o.views || 0) + 1 } : o));
-      const oaq = oaqs.find(o => o._id === id);
-      if (oaq) fetchRelated(oaq.question);
+      // Only record view once per session per question
+      if (!viewedOaqsRef.current.has(id)) {
+        viewedOaqsRef.current.add(id);
+        fetch(`/api/oaq/${id}/view`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: user?._id }),
+        }).then(r => r.json()).then(data => {
+          if (data.views !== undefined) {
+            setOaqs(prev => prev.map(o => o._id === id ? { ...o, views: data.views } : o));
+          }
+        }).catch(() => {});
+      }
+      // Related questions UI removed; skip related-question fetch.
     } else {
       setRelated(null);
     }
   };
 
+  // ----- Submit an answer to a question -----
   const submitAnswer = async (oaqId) => {
     if (!user) return navigate('/login');
     if (!newAnswer.trim()) return;
@@ -126,6 +173,7 @@ function OAQPage() {
     }
   };
 
+  // ----- Voting on an answer -----
   const handleAnswerVote = async (oaqId, answerId, value) => {
     if (!user) return navigate('/login');
     const res = await authFetch(`/api/oaq/${oaqId}/answers/${answerId}/vote`, {
@@ -139,6 +187,7 @@ function OAQPage() {
     }
   };
 
+  // ----- Submit a report (question or answer) -----
   const handleReport = async () => {
     if (!user) return navigate('/login');
     if (!reportReason.trim()) return;
@@ -168,25 +217,30 @@ function OAQPage() {
     setReportSubmitting(false);
   };
 
+  // ----- Format a date for display (Indian locale, e.g. "15 May 2026") -----
   const formatDate = d => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 
-  const getScore = o => (o.upvotes || 0) * 3 + (o.views || 0) * 0.5 + (o.answers?.length || 0) * 2;
-
-  const sortedOaqs = [...oaqs].sort((a, b) => {
-    if (sort === 'trending') return getScore(b) - getScore(a);
-    if (sort === 'votes') return (b.upvotes || 0) - (a.upvotes || 0);
-    return new Date(b.createdAt) - new Date(a.createdAt);
-  });
+  const timeAgo = d => {
+    const diff = Date.now() - new Date(d).getTime();
+    const mins = Math.floor(diff / 60000);
+    if (mins < 1) return 'just now';
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${hrs}h ago`;
+    const days = Math.floor(hrs / 24);
+    return `${days}d ago`;
+  };
 
   return (
     <div className="oaq-page">
       <div className="oaq-container">
+        {/* ----- Page header ----- */}
         <div className="oaq-header">
           <h1 className="oaq-title">Community Q&A</h1>
           <p className="oaq-subtitle">Ask questions, get answers from the community, and vote on the best responses.</p>
         </div>
 
-        {/* Submit question */}
+        {/* ----- Submit question card / form ----- */}
         <div className="oaq-submit-card">
           <div className="oaq-submit-header">
             <h2>Ask a question</h2>
@@ -195,8 +249,7 @@ function OAQPage() {
           </div>
           {showForm && (
             <form onSubmit={handleSubmit}>
-              <AutocorrectInput
-                as="textarea"
+              <textarea
                 className="oaq-textarea"
                 placeholder="What do you need help with? Be specific..."
                 value={newQuestion}
@@ -228,8 +281,19 @@ function OAQPage() {
                   <ul style={{ margin: '6px 0 4px 18px', fontSize: '0.85rem' }}>
                     {duplicates.map((d, i) => (
                       <li key={i}>
-                        {d.source === 'FAQ' ? '📖 FAQ: ' : '💬 OAQ: '}
-                        {d.text}
+                        {d.source === 'FAQ' ? (
+                          <span
+                            style={{ cursor: 'pointer', textDecoration: 'underline', textDecorationStyle: 'dotted' }}
+                            onClick={() => navigate(`/faq?category=${encodeURIComponent(d.category)}&question=${encodeURIComponent(d.text)}`)}
+                            title="Click to view in FAQ"
+                          >
+                            📖 FAQ: {d.text}
+                          </span>
+                        ) : (
+                          <span>
+                            💬 OAQ: {d.text}
+                          </span>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -245,47 +309,49 @@ function OAQPage() {
           )}
         </div>
 
-        {/* Sort */}
-        <div className="oaq-toolbar">
-          <span className="oaq-count">{oaqs.length} question{oaqs.length !== 1 ? 's' : ''}</span>
-          <div className="oaq-sort">
-            <button className={`oaq-sort-btn ${sort === 'trending' ? 'active' : ''}`} onClick={() => setSort('trending')}>Trending</button>
-            <button className={`oaq-sort-btn ${sort === 'newest' ? 'active' : ''}`} onClick={() => setSort('newest')}>Newest</button>
-            <button className={`oaq-sort-btn ${sort === 'votes' ? 'active' : ''}`} onClick={() => setSort('votes')}>Top voted</button>
-          </div>
+        {/* ----- Filter tabs ----- */}
+        <div className="oaq-tabs">
+          {['all', 'unanswered', 'approved', 'promoted'].map(t => (
+            <button key={t} className={`oaq-tab ${tab === t ? 'active' : ''}`} onClick={() => setTab(t)}>
+              {t === 'all' ? 'All' : t.charAt(0).toUpperCase() + t.slice(1)}
+            </button>
+          ))}
         </div>
 
-        {/* OAQ list */}
+        {/* ----- OAQ list (loading, empty, or populated) ----- */}
         {loading ? (
           <div className="oaq-loader">Loading…</div>
         ) : oaqs.length === 0 ? (
           <div className="oaq-empty">No questions yet. Be the first to ask!</div>
         ) : (
           <div className="oaq-list">
-            {sortedOaqs.map(oaq => (
-              <div key={oaq._id} className={`oaq-card ${oaq.status === 'approved' ? 'oaq-card--approved' : ''} ${oaq.status === 'promoted' ? 'oaq-card--promoted' : ''}`}>
+            {oaqs.map(oaq => (
+              <div key={oaq._id} className={`oaq-card ${oaq.status === 'approved' ? 'oaq-card--approved' : ''} ${oaq.status === 'promoted' ? 'oaq-card--promoted' : ''} ${oaq.isStale ? 'oaq-card--stale' : ''}`}>
                 <div className="oaq-card__vote">
-                  <button className="oaq-vote-btn oaq-vote-btn--up" onClick={() => handleVote(oaq._id, 1)} title="Upvote">
+                  <button className={`oaq-vote-btn oaq-vote-btn--up ${user && oaq.votedUpBy?.includes(user._id) ? 'oaq-vote-btn--active' : ''}`} onClick={() => handleVote(oaq._id, 1)} title="Upvote">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="m18 15-6-6-6 6"/></svg>
                   </button>
                   <span className="oaq-vote-split">
                     <span className="oaq-vote-up">{oaq.upvotes}</span>
                     <span className="oaq-vote-down">{oaq.downvotes}</span>
                   </span>
-                  <button className="oaq-vote-btn oaq-vote-btn--down" onClick={() => handleVote(oaq._id, -1)} title="Downvote">
+                  <button className={`oaq-vote-btn oaq-vote-btn--down ${user && oaq.votedDownBy?.includes(user._id) ? 'oaq-vote-btn--active' : ''}`} onClick={() => handleVote(oaq._id, -1)} title="Downvote">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="m6 9 6 6 6-6"/></svg>
                   </button>
                 </div>
                 <div className="oaq-card__body">
                   <div className="oaq-card__top">
                     <h3 className="oaq-card__question">{oaq.question}</h3>
-                    <span className={`oaq-status oaq-status--${oaq.status}`}>{oaq.status}</span>
+                    <div className="oaq-card__badges">
+                      {oaq.isStale && <span className="oaq-badge oaq-badge--stale">⚠️ Stale</span>}
+                      <span className={`oaq-status oaq-status--${oaq.status}`}>{oaq.status}</span>
+                    </div>
                   </div>
                   {oaq.description && <p className="oaq-card__desc">{oaq.description}</p>}
                   {oaq.category && <span className="oaq-card__cat">{oaq.category}</span>}
                   <div className="oaq-card__meta">
                     <span>{oaq.submittedBy?.name || 'Anonymous'}</span>
-                    <span>{formatDate(oaq.createdAt)}</span>
+                    <span title={formatDate(oaq.createdAt)}>{timeAgo(oaq.createdAt)}</span>
                     <span>{oaq.views || 0} view{(oaq.views || 0) !== 1 ? 's' : ''}</span>
                     <span>{oaq.answers.length} answer{oaq.answers.length !== 1 ? 's' : ''}</span>
                     {user && (
@@ -308,21 +374,20 @@ function OAQPage() {
                       <path d="m9 18 6-6-6-6" />
                     </svg>
                   </button>
-
                   {expandedId === oaq._id && (
                     <div className="oaq-answers">
                       {oaq.answers.length === 0 && <p className="oaq-answers__empty">No answers yet. Be the first to respond!</p>}
                       {oaq.answers.map(ans => (
                         <div key={ans._id} className={`oaq-answer ${ans.accepted ? 'oaq-answer--accepted' : ''}`}>
                           <div className="oaq-answer__vote">
-                            <button className="oaq-vote-btn oaq-vote-btn--sm oaq-vote-btn--up" onClick={() => handleAnswerVote(oaq._id, ans._id, 1)}>
+                            <button className={`oaq-vote-btn oaq-vote-btn--sm oaq-vote-btn--up ${user && ans.votedUpBy?.includes(user._id) ? 'oaq-vote-btn--active' : ''}`} onClick={() => handleAnswerVote(oaq._id, ans._id, 1)}>
                               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="m18 15-6-6-6 6"/></svg>
                             </button>
                             <span className="oaq-vote-split oaq-vote-split--sm">
                               <span className="oaq-vote-up">{ans.upvotes}</span>
                               <span className="oaq-vote-down">{ans.downvotes}</span>
                             </span>
-                            <button className="oaq-vote-btn oaq-vote-btn--sm oaq-vote-btn--down" onClick={() => handleAnswerVote(oaq._id, ans._id, -1)}>
+                            <button className={`oaq-vote-btn oaq-vote-btn--sm oaq-vote-btn--down ${user && ans.votedDownBy?.includes(user._id) ? 'oaq-vote-btn--active' : ''}`} onClick={() => handleAnswerVote(oaq._id, ans._id, -1)}>
                               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="m6 9 6 6 6-6"/></svg>
                             </button>
                           </div>
@@ -331,6 +396,8 @@ function OAQPage() {
                             <div className="oaq-answer__meta">
                               <span>{ans.submittedBy?.name || 'Anonymous'}</span>
                               <span>{formatDate(ans.createdAt)}</span>
+                              {ans.verifiedByAdmin && <span className="oaq-answer__accepted-badge">✅ Verified by admin</span>}
+                              {ans.answeredByAdmin && <span className="oaq-answer__accepted-badge" style={{ background: '#eef2ff', color: '#6366f1' }}>✅ Answered by admin</span>}
                               {ans.accepted && <span className="oaq-answer__accepted-badge">✓ Accepted</span>}
                               {user && (
                                 <button
@@ -350,24 +417,7 @@ function OAQPage() {
                         </div>
                       ))}
 
-                      {/* Related questions */}
-                      {related && (
-                        <div className="oaq-related">
-                          <strong>Related questions:</strong>
-                          {related.faq?.length > 0 && related.faq.map(cat => cat.questions.map((item, i) => (
-                            <div key={i} className="oaq-related-item" onClick={() => navigate('/faq')}>
-                              📖 {item.q}
-                            </div>
-                          )))}
-                          {related.oaq?.length > 0 && related.oaq.map(o => (
-                            <div key={o._id} className="oaq-related-item" onClick={() => { setExpandedId(o._id); fetchRelated(o.question); }}>
-                              💬 {o.question}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {oaq.status !== 'promoted' && oaq.status !== 'rejected' && (
+                      {oaq.status !== 'promoted' && oaq.status !== 'rejected' && oaq.status !== 'approved' && user?._id !== oaq.submittedBy?._id && (
                         <div className="oaq-answer-form">
                           <textarea
                             className="oaq-textarea oaq-textarea--sm"
@@ -381,6 +431,12 @@ function OAQPage() {
                           </button>
                         </div>
                       )}
+
+                      {(oaq.status === 'approved' || user?._id === oaq.submittedBy?._id) && (
+                        <p className="oaq-answers__empty" style={{ marginTop: 12 }}>
+                          {user?._id === oaq.submittedBy?._id ? 'You cannot answer your own question' : 'This question is closed for new answers'}
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -390,7 +446,6 @@ function OAQPage() {
         )}
       </div>
 
-      {/* Report modal */}
       {reportTarget && (
         <div className="oaq-report-overlay" onClick={() => { setReportTarget(null); setReportReason(''); }}>
           <div className="oaq-report-modal" onClick={e => e.stopPropagation()}>
